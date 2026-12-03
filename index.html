@@ -34,6 +34,7 @@
   --sans:'Montserrat', 'Inter', system-ui, -apple-system, sans-serif;
 }
 *{box-sizing:border-box;margin:0;padding:0}
+[hidden]{display:none!important}
 html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
 body{
   font-family:var(--sans);
@@ -765,6 +766,7 @@ document.getElementById("clearBtn").addEventListener("click", () => {
 const form = document.getElementById("voteForm");
 const submitBtn = document.getElementById("submitBtn");
 let lastPayload = null;
+let pendingId = null;
 
 function uid(){
   if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
@@ -775,7 +777,7 @@ function buildPayload(){
   const votos = {};
   CATEGORIAS.forEach(([nome], i) => { votos[nome] = inputs[i].value.trim(); });
   return {
-    id: uid(),
+    id: pendingId || (pendingId = uid()),
     votante: votanteInput.value.trim(),
     votos: votos,
     enviadoEm: new Date().toISOString()
@@ -807,6 +809,7 @@ form.addEventListener("submit", async (e) => {
       await sendVote(payload);
     }
     try { localStorage.removeItem(STORAGE_KEY); localStorage.setItem(SENT_KEY, payload.enviadoEm); } catch (err) {}
+    pendingId = null;
     showConfirmation(payload, demo);
     inputs.forEach(i => i.value = "");
     votanteInput.value = "";
@@ -821,31 +824,25 @@ form.addEventListener("submit", async (e) => {
 });
 
 /* Envia como text/plain (requisição "simples": sem preflight CORS).
-   Se a leitura da resposta for bloqueada, reenvia em no-cors —
-   o Code.gs ignora IDs repetidos, então não duplica votos. */
+   Só mostra sucesso se o Apps Script responder {"ok":true}. */
 async function sendVote(payload){
-  const body = JSON.stringify(payload);
   let res;
   try {
     res = await fetch(SCRIPT_URL, {
       method: "POST",
       headers: { "Content-Type": "text/plain;charset=utf-8" },
-      body: body,
+      body: JSON.stringify(payload),
       redirect: "follow"
     });
-  } catch (corsErr) {
-    await fetch(SCRIPT_URL, {
-      method: "POST",
-      mode: "no-cors",
-      headers: { "Content-Type": "text/plain;charset=utf-8" },
-      body: body
-    });
-    return { ok: true, opaque: true };
+  } catch (netErr) {
+    throw new Error("sem resposta da planilha (verifique a internet ou se o App da Web está aberto para 'Qualquer pessoa')");
   }
   if (!res.ok) throw new Error("HTTP " + res.status);
   let data = null;
-  try { data = await res.json(); } catch (e) { return { ok: true }; }
-  if (data && data.ok === false) throw new Error(data.error || "a planilha recusou o voto");
+  try { data = await res.json(); } catch (e) {
+    throw new Error("a planilha pediu login — o App da Web precisa estar com acesso 'Qualquer pessoa'");
+  }
+  if (!data || data.ok !== true) throw new Error((data && data.error) || "a planilha recusou o voto");
   return data;
 }
 
